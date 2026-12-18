@@ -1,0 +1,325 @@
+---
+title: "MINI PROJECT STA2561 KELOMPOK 5"
+author: "Mahishal Aziz-M0501261004
+Abdul Naser Rafi’i Attamimi- M0501261063
+Hikmah Tunazzilah Nurdin-M0501261085"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    toc-expand: true
+    theme: readable
+    include-in-header:
+      text: |
+        <style>
+          p {
+            text-align: justify;
+          }
+        </style>
+---
+
+# Prediksi Respons Kampanye Gold Membership Superstore Menggunakan Regresi Logistik dan Random Forest dengan Evaluasi Bootstrap
+
+```{r}
+# 1. PERSIAPAN LIBRARY & DIREKTORI
+# install.packages(c("tidyverse", "lubridate", "caret", "randomForest", "pROC", "corrplot", "scales"))
+
+library(tidyverse)
+library(lubridate)
+library(caret)
+library(randomForest)
+library(pROC)
+library(corrplot)
+library(scales)
+
+set.seed(2561)
+
+# Membuat folder output gambar jika belum ada
+if (!dir.exists("img")) dir.create("img")
+```
+
+```{r}
+# 2. DATA WRANGLING & FEATURE ENGINEERING
+raw_data <- read.csv("D:/S2/sem1/pemrograman statistika/mini project/superstore_data.csv", stringsAsFactors = FALSE)
+
+lapply(raw_data, unique)
+
+# Cek ringkasan missing values awal
+cat("Jumlah NA pada Income sebelum dibersihkan:", sum(is.na(raw_data$Income)), "\n")
+
+clean_data <- raw_data %>%
+  # Hapus kolom Id karena tidak relevan untuk pemodelan
+  select(-Id) %>%
+  
+  # Bersihkan outlier tidak logis pada Year_Birth (tahun < 1940) & Income (666666)
+  filter(Year_Birth >= 1940) %>%
+  filter(is.na(Income) | Income < 200000) %>%
+  
+  # Penyederhanaan kategori Marital_Status dan Education
+  mutate(
+    Marital_Status = case_when(
+      Marital_Status %in% c("YOLO", "Alone", "Absurd", "Single") ~ "Single",
+      Marital_Status %in% c("Married", "Together") ~ "Partnered",
+      TRUE ~ Marital_Status # Divorced, Widow tetap
+    ),
+    Education = ifelse(Education == "2n Cycle", "Master", Education)
+  ) %>%
+  
+  # Imputasi nilai NA pada Income menggunakan median berdasarkan tingkat Education
+  group_by(Education) %>%
+  mutate(Income = ifelse(is.na(Income), median(Income, na.rm = TRUE), Income)) %>%
+  ungroup() %>%
+  
+  # Feature Engineering: Umur, Lama Bergabung (Tenure), Total Belanja, Total Anak, Total Transaksi
+  mutate(
+    Dt_Customer = mdy(Dt_Customer),
+    Ref_Date = max(Dt_Customer, na.rm = TRUE),
+    Age = 2015 - Year_Birth, # Asumsi tahun kampanye setelah pendaftaran terakhir 2014
+    Customer_Tenure_Days = as.numeric(difftime(Ref_Date, Dt_Customer, units = "days")),
+    Total_Children = Kidhome + Teenhome,
+    Total_Spending = MntWines + MntFruits + MntMeatProducts + 
+      MntFishProducts + MntSweetProducts + MntGoldProds,
+    Total_Purchases = NumDealsPurchases + NumWebPurchases + 
+      NumCatalogPurchases + NumStorePurchases
+  ) %>%
+  
+  # Hapus variabel mentah tanggal & tahun lahir yang sudah diwakili fitur baru
+  select(-Year_Birth, -Dt_Customer, -Ref_Date) %>%
+  
+  # Konversi variabel kategorik dan target menjadi factor
+  mutate(
+    Education = factor(Education, levels = c("Basic", "Graduation", "Master", "PhD")),
+    Marital_Status = factor(Marital_Status),
+    Complain = factor(Complain, levels = c(0, 1), labels = c("No", "Yes")),
+    Response = factor(Response, levels = c(0, 1), labels = c("No", "Yes"))
+  )
+
+# Simpan data bersih ke folder data/
+write.csv(clean_data, "D:/S2/sem1/pemrograman statistika/mini project/clean_data.csv", row.names = FALSE)
+cat("Dimensi data setelah cleaning:", dim(clean_data), "\n")
+```
+
+```{r}
+# 3. EXPLORATORY DATA ANALYSIS & VISUALISASI
+
+# 3.1 Proporsi Kelas Target (Response)
+p1 <- ggplot(clean_data, aes(x = Response, fill = Response)) +
+  geom_bar(width = 0.5, show.legend = FALSE) +
+  geom_text(stat = "count", aes(label = paste0(..count.., " (", percent(..count../sum(..count..), accuracy = 0.1), ")")), 
+            vjust = -0.5, fontface = "bold") +
+  scale_fill_manual(values = c("No" = "#95a5a6", "Yes" = "#2ecc71")) +
+  labs(title = "Distribusi Respons Pelanggan terhadap Penawaran Gold Membership",
+       x = "Respons Kampanye", y = "Jumlah Pelanggan") +
+  theme_minimal() +
+  ylim(0, max(table(clean_data$Response)) * 1.15)
+ggsave("img/01_distribusi_response.png", p1, width = 7, height = 5, dpi = 300)
+
+# 3.2 Boxplot Total Pengeluaran berdasarkan Respons
+p2 <- ggplot(clean_data, aes(x = Response, y = Total_Spending, fill = Response)) +
+  geom_boxplot(alpha = 0.8, show.legend = FALSE) +
+  scale_fill_manual(values = c("No" = "#95a5a6", "Yes" = "#3498db")) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Perbandingan Total Belanja (2 Tahun Terakhir) Berdasarkan Respons",
+       x = "Respons Kampanye", y = "Total Pengeluaran ($)") +
+  theme_minimal()
+ggsave("img/02_boxplot_spending.png", p2, width = 7, height = 5, dpi = 300)
+
+# 3.3 Boxplot Pendapatan (Income) berdasarkan Respons
+p3 <- ggplot(clean_data, aes(x = Response, y = Income, fill = Response)) +
+  geom_boxplot(alpha = 0.8, show.legend = FALSE) +
+  scale_fill_manual(values = c("No" = "#95a5a6", "Yes" = "#e67e22")) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Perbandingan Pendapatan Tahunan Pelanggan Berdasarkan Respons",
+       x = "Respons Kampanye", y = "Pendapatan Tahunan ($)") +
+  theme_minimal()
+ggsave("img/03_boxplot_income.png", p3, width = 7, height = 5, dpi = 300)
+
+# 3.4 Heatmap Korelasi Antar Variabel Numerik Utama
+num_vars <- clean_data %>%
+  select(Income, Age, Customer_Tenure_Days, Recency, Total_Children,
+         Total_Spending, Total_Purchases, NumWebVisitsMonth)
+cor_matrix <- cor(num_vars)
+
+png("img/04_heatmap_korelasi.png", width = 800, height = 700, res = 120)
+corrplot(cor_matrix, method = "color", type = "upper", addCoef.col = "black",
+         tl.col = "black", tl.srt = 45, number.cex = 0.75,
+         title = "Matriks Korelasi Variabel Numerik Utama", mar = c(0,0,2,0))
+dev.off()
+```
+
+```{r}
+# 4. PEMODELAN: REGRESI LOGISTIK & RANDOM FOREST
+
+# Pembagian Data Latih (80%) dan Data Uji (20%) secara Stratified
+train_idx <- createDataPartition(clean_data$Response, p = 0.8, list = FALSE)
+train_data <- clean_data[train_idx, ]
+test_data  <- clean_data[-train_idx, ]
+
+# 4.1 Model 1: Regresi Logistik
+# Menghindari multikolinearitas sempurna dengan memilih prediktor representatif
+logit_formula <- Response ~ Education + Marital_Status + Income + Recency + 
+  Complain + Age + Customer_Tenure_Days + Total_Children + 
+  MntWines + MntMeatProducts + MntGoldProds + 
+  NumDealsPurchases + NumWebPurchases + NumCatalogPurchases + 
+  NumStorePurchases + NumWebVisitsMonth
+
+model_logit <- glm(logit_formula, data = train_data, family = binomial(link = "logit"))
+summary(model_logit)
+
+# Menghitung Odds Ratio dan 95% Confidence Interval
+odds_ratios <- exp(cbind(OR = coef(model_logit), confint.default(model_logit)))
+print(round(odds_ratios, 4))
+
+# 4.2 Model 2: Random Forest
+model_rf <- randomForest(logit_formula, data = train_data, ntree = 500, importance = TRUE)
+print(model_rf)
+
+# Visualisasi Feature Importance dari Random Forest
+imp_df <- as.data.frame(importance(model_rf)) %>%
+  rownames_to_column(var = "Variable") %>%
+  arrange(desc(MeanDecreaseGini))
+
+p4 <- ggplot(imp_df, aes(x = reorder(Variable, MeanDecreaseGini), y = MeanDecreaseGini)) +
+  geom_col(fill = "#2c3e50") +
+  coord_flip() +
+  labs(title = "Tingkat Kepentingan Variabel (Feature Importance - Random Forest)",
+       x = "Variabel Prediktor", y = "Mean Decrease Gini") +
+  theme_minimal()
+ggsave("img/05_feature_importance_rf.png", p4, width = 8, height = 6, dpi = 300)
+```
+
+
+```{r}
+# 5. EVALUASI PADA DATA UJI & KURVA ROC
+prob_logit <- predict(model_logit, newdata = test_data, type = "response")
+pred_logit <- factor(ifelse(prob_logit > 0.5, "Yes", "No"), levels = c("No", "Yes"))
+
+prob_rf <- predict(model_rf, newdata = test_data, type = "prob")[, "Yes"]
+pred_rf <- factor(ifelse(prob_rf > 0.5, "Yes", "No"), levels = c("No", "Yes"))
+
+cm_logit <- confusionMatrix(pred_logit, test_data$Response, positive = "Yes")
+cm_rf    <- confusionMatrix(pred_rf, test_data$Response, positive = "Yes")
+
+roc_logit <- roc(test_data$Response, prob_logit, quiet = TRUE)
+roc_rf    <- roc(test_data$Response, prob_rf, quiet = TRUE)
+
+cat("\n--- Evaluasi Data Uji ---\n")
+cat("AUC Regresi Logistik :", round(auc(roc_logit), 4), "\n")
+cat("AUC Random Forest    :", round(auc(roc_rf), 4), "\n")
+
+# Plot Perbandingan Kurva ROC
+png("img/06_perbandingan_roc.png", width = 750, height = 600, res = 120)
+plot(roc_logit, col = "#2980b9", lwd = 2.5, main = "Perbandingan Kurva ROC pada Data Uji")
+plot(roc_rf, col = "#27ae60", lwd = 2.5, add = TRUE)
+legend("bottomright", 
+       legend = c(paste0("Regresi Logistik (AUC = ", round(auc(roc_logit), 3), ")"),
+                  paste0("Random Forest (AUC = ", round(auc(roc_rf), 3), ")")),
+       col = c("#2980b9", "#27ae60"), lwd = 2.5)
+dev.off()
+```
+
+```{r}
+# 6. RESAMPLING: BOOTSTRAP UNTUK STABILITAS MODEL 
+B <- 100 
+n_train <- nrow(train_data)
+
+boot_results <- data.frame(
+  Iterasi = 1:B,
+  Acc_Logit = numeric(B), F1_Logit = numeric(B), AUC_Logit = numeric(B),
+  Acc_RF    = numeric(B), F1_RF    = numeric(B), AUC_RF    = numeric(B)
+)
+
+# Menyimpan koefisien regresi logistik pada setiap iterasi bootstrap
+boot_coefs <- matrix(NA, nrow = B, ncol = length(coef(model_logit)))
+colnames(boot_coefs) <- names(coef(model_logit))
+
+cat("\nMenjalankan proses Bootstrap sebanyak", B, "iterasi...\n")
+for (b in 1:B) {
+  # Penarikan sampel dengan pengembalian (with replacement)
+  idx_boot <- sample(1:n_train, size = n_train, replace = TRUE)
+  sample_boot <- train_data[idx_boot, ]
+  
+  # Latih ulang Regresi Logistik
+  fit_logit_b <- suppressWarnings(glm(logit_formula, data = sample_boot, family = binomial))
+  boot_coefs[b, ] <- coef(fit_logit_b)
+  
+  p_logit_b <- predict(fit_logit_b, newdata = test_data, type = "response")
+  c_logit_b <- factor(ifelse(p_logit_b > 0.5, "Yes", "No"), levels = c("No", "Yes"))
+  cm_l <- confusionMatrix(c_logit_b, test_data$Response, positive = "Yes")
+  
+  boot_results$Acc_Logit[b] <- cm_l$overall["Accuracy"]
+  boot_results$F1_Logit[b]  <- cm_l$byClass["F1"]
+  boot_results$AUC_Logit[b] <- as.numeric(auc(roc(test_data$Response, p_logit_b, quiet = TRUE)))
+  
+  # Latih ulang Random Forest
+  fit_rf_b <- randomForest(logit_formula, data = sample_boot, ntree = 200)
+  p_rf_b <- predict(fit_rf_b, newdata = test_data, type = "prob")[, "Yes"]
+  c_rf_b <- factor(ifelse(p_rf_b > 0.5, "Yes", "No"), levels = c("No", "Yes"))
+  cm_r <- confusionMatrix(c_rf_b, test_data$Response, positive = "Yes")
+  
+  boot_results$Acc_RF[b] <- cm_r$overall["Accuracy"]
+  boot_results$F1_RF[b]  <- cm_r$byClass["F1"]
+  boot_results$AUC_RF[b] <- as.numeric(auc(roc(test_data$Response, p_rf_b, quiet = TRUE)))
+}
+
+# Ringkasan Rata-rata & Selang Kepercayaan 95% (Persentil 2.5% - 97.5%)
+summary_boot <- data.frame(
+  Model = c("Regresi Logistik", "Random Forest"),
+  Mean_Accuracy = c(mean(boot_results$Acc_Logit), mean(boot_results$Acc_RF)),
+  CI_Low_Acc    = c(quantile(boot_results$Acc_Logit, 0.025), quantile(boot_results$Acc_RF, 0.025)),
+  CI_High_Acc   = c(quantile(boot_results$Acc_Logit, 0.975), quantile(boot_results$Acc_RF, 0.975)),
+  Mean_F1       = c(mean(boot_results$F1_Logit, na.rm = TRUE), mean(boot_results$F1_RF, na.rm = TRUE)),
+  Mean_AUC      = c(mean(boot_results$AUC_Logit), mean(boot_results$AUC_RF)),
+  CI_Low_AUC    = c(quantile(boot_results$AUC_Logit, 0.025), quantile(boot_results$AUC_RF, 0.025)),
+  CI_High_AUC   = c(quantile(boot_results$AUC_Logit, 0.975), quantile(boot_results$AUC_RF, 0.975))
+)
+print(summary_boot)
+
+# Visualisasi Distribusi AUC Hasil Bootstrap
+boot_auc_long <- boot_results %>%
+  select(Iterasi, AUC_Logit, AUC_RF) %>%
+  pivot_longer(cols = c(AUC_Logit, AUC_RF), names_to = "Model", values_to = "AUC") %>%
+  mutate(Model = ifelse(Model == "AUC_Logit", "Regresi Logistik", "Random Forest"))
+
+p5 <- ggplot(boot_auc_long, aes(x = Model, y = AUC, fill = Model)) +
+  geom_boxplot(alpha = 0.8, show.legend = FALSE) +
+  scale_fill_manual(values = c("Regresi Logistik" = "#2980b9", "Random Forest" = "#27ae60")) +
+  labs(title = "Stabilitas Nilai AUC Berdasarkan 100 Iterasi Bootstrap",
+       x = "Model Klasifikasi", y = "Nilai AUC") +
+  theme_minimal()
+ggsave("img/07_bootstrap_auc.png", p5, width = 7, height = 5, dpi = 300)
+```
+
+
+```{r}
+# 7. SIMULASI MONTE CARLO: ESTIMASI KEUNTUNGAN KAMPANYE (REVISI SKENARIO BIAYA)
+set.seed(2561)
+n_sim <- 1000
+harga_member <- 499
+biaya_kampanye <- 75      # Biaya telemarketing & operasional per pelanggan yang dihubungi
+threshold_target <- 0.15  # Titik impas teoritis (75 / 499 = 0.1503)
+
+# Menggunakan probabilitas dari Regresi Logistik (model paling stabil di Bootstrap)
+target_idx <- which(prob_logit >= threshold_target)
+prob_terpilih <- prob_logit[target_idx]
+
+profit_tanpa_model <- numeric(n_sim)
+profit_dengan_model <- numeric(n_sim)
+
+for (s in 1:n_sim) {
+  beli_semua <- rbinom(length(prob_logit), size = 1, prob = prob_logit)
+  profit_tanpa_model[s] <- sum(beli_semua * harga_member) - (length(prob_logit) * biaya_kampanye)
+  
+  beli_target <- rbinom(length(prob_terpilih), size = 1, prob = prob_terpilih)
+  profit_dengan_model[s] <- sum(beli_target * harga_member) - (length(prob_terpilih) * biaya_kampanye)
+}
+
+cat("Jumlah Pelanggan Data Uji Total     :", length(prob_logit), "\n")
+cat("Jumlah Pelanggan Target (p >= 0.15) :", length(prob_terpilih), "\n")
+cat("Rata-rata Profit Tanpa Model        : $", round(mean(profit_tanpa_model), 2), "\n")
+cat("Rata-rata Profit Dengan Model       : $", round(mean(profit_dengan_model), 2), "\n")
+cat("Selisih Keuntungan Bersih           : $", round(mean(profit_dengan_model) - mean(profit_tanpa_model), 2), "\n")
+```
+
