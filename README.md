@@ -18,7 +18,7 @@ Sebuah perusahaan ritel (*Superstore*) merencanakan kampanye penjualan akhir tah
 ---
 
 ## 📁 Struktur Repositori
-```text
+
 ├── data/
 │   ├── superstore_data.csv       # Dataset mentah kampanye pemasaran Superstore
 │   └── clean_data.csv            # Dataset bersih hasil pre-processing & feature engineering
@@ -120,4 +120,3 @@ install.packages(c("tidyverse", "lubridate", "caret", "randomForest", "pROC", "c
 
 *Sumber Data : (https://www.kaggle.com/datasets/ahsan81/superstore-marketing-campaign-dataset)*
 
-```
