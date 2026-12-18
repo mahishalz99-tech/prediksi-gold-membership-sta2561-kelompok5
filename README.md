@@ -18,7 +18,7 @@ Sebuah perusahaan ritel (*Superstore*) merencanakan kampanye penjualan akhir tah
 ---
 
 ## 📁 Struktur Repositori
-
+```text
 ├── data/
 │   ├── superstore_data.csv       # Dataset mentah kampanye pemasaran Superstore
 │   └── clean_data.csv            # Dataset bersih hasil pre-processing & feature engineering
@@ -33,7 +33,7 @@ Sebuah perusahaan ritel (*Superstore*) merencanakan kampanye penjualan akhir tah
 ├── script/
 │   └── mini project kelompok 5.qmd # Skrip utama R (Wrangling, EDA, Pemodelan, Bootstrap, Monte Carlo)
 └── README.md                       # Dokumentasi proyek
-
+```
 
 
 ---
