@@ -1,6 +1,6 @@
 # prediksi-gold-membership-sta2561-kelompok5
 
-```markdown
+
 # 📊 Prediksi Respons Kampanye Gold Membership Superstore Menggunakan Regresi Logistik dan Random Forest dengan Evaluasi Bootstrap
 
 Repositori ini merupakan luaran **Mini Project Mata Kuliah Pemrograman Statistika (STA2561)**. Proyek ini mengintegrasikan teknik *Data Wrangling*, *Exploratory Data Analysis* (EDA), pemodelan klasifikasi (*Regresi Logistik* dan *Random Forest*), pengujian stabilitas model melalui *Resampling Bootstrap*, serta *Simulasi Monte Carlo* menggunakan bahasa pemrograman **R**.
@@ -34,7 +34,7 @@ Sebuah perusahaan ritel (*Superstore*) merencanakan kampanye penjualan akhir tah
 │   └── mini project kelompok 5.qmd # Skrip utama R (Wrangling, EDA, Pemodelan, Bootstrap, Monte Carlo)
 └── README.md                       # Dokumentasi proyek
 
-```
+
 
 ---
 
@@ -119,7 +119,5 @@ install.packages(c("tidyverse", "lubridate", "caret", "randomForest", "pROC", "c
 * **[3.	Hikmah Tunazzilah Nurdin]** – [M0501261085]
 
 *Sumber Data : (https://www.kaggle.com/datasets/ahsan81/superstore-marketing-campaign-dataset)*
-
-```
 
 ```
